@@ -26,17 +26,9 @@ jobs:
     runs-on: [self-hosted, Linux, X64, beast-unit]
 
     steps:
-      - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          swap-storage: true
-
+      # The runner is persistent and shared, so this job never removes system tooling to free disk.
+      # It only cleans up its own folders: checkout cleans the workspace at the start, and the last
+      # step removes models-src, output and the downloaded mel filters at the end.
       - name: Checkout llama.cpp
         uses: actions/checkout@v4
         with:
@@ -146,3 +138,11 @@ jobs:
         with:
           name: gguf-${{ inputs.model_name }}
           path: ${{ steps.set-upload-pattern.outputs.pattern }}
+
+      - name: Remove this job's work folders
+        if: ${{ always() }}
+        run: |
+          # Only this job's own folders; nothing outside the workspace is touched.
+          rm -rf "${{ github.workspace }}/models-src" \
+                 "${{ github.workspace }}/output" \
+                 "${{ github.workspace }}/whisper"
