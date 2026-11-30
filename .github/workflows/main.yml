@@ -77,13 +77,15 @@ jobs:
             
             **Windows (Command Prompt):**
             ```cmd
-            copy /b gguf-large-v3.bin.part-aa+gguf-large-v3.bin.part-ab+gguf-large-v3.bin.part-ac gguf-large-v3.bin
+            copy /b gguf-large-v3.bin.part-aa + gguf-large-v3.bin.part-ab gguf-large-v3.bin
             ```
-            *(Add all part filenames in order, separated by `+`.)*
-            
-            **Windows (PowerShell):**
+            *(List every part you downloaded, in alphabetical order, separated by `+`. The `/b` switch is required: it copies the bytes unchanged.)*
+
+            **Windows (PowerShell 5.1 or 7):**
             ```powershell
-            Get-Content .\gguf-large-v3.bin.part-* -Raw | Set-Content .\gguf-large-v3.bin -AsByteStream
+            $out = [IO.File]::Create("$PWD\gguf-large-v3.bin")
+            Get-ChildItem gguf-large-v3.bin.part-* | Sort-Object Name | ForEach-Object { $in = [IO.File]::OpenRead($_.FullName); $in.CopyTo($out); $in.Dispose() }
+            $out.Dispose()
             ```
             
             ## Build Information
