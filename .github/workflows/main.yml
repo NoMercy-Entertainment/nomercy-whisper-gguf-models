@@ -8,13 +8,17 @@ on:
   schedule:
     - cron: "0 3 * * 0"
 
+# Only the publish-release job writes to the repository; everything else reads.
+permissions:
+  contents: read
+
 jobs:
-  create-release:
+  # Works out the tag and the whisper.cpp version. No release exists until every model is built.
+  prepare-release:
     timeout-minutes: 7200
     runs-on: [self-hosted, Linux, X64, beast-unit]
     outputs:
       tag: ${{ steps.create-tag.outputs.tag }}
-      upload_url: ${{ steps.create-release.outputs.upload_url }}
       whispercpp-version: ${{ steps.get-whispercpp-version.outputs.version }}
     steps:
       - name: Checkout whisper.cpp
@@ -44,14 +48,94 @@ jobs:
           fi
           echo "tag=v${VERSION}" >> $GITHUB_OUTPUT
 
-      - name: Create draft release
-        id: create-release
-        uses: softprops/action-gh-release@v1
+  build-base:
+    needs: prepare-release
+    uses: ./.github/workflows/build-model.yml
+    with:
+      model_name: "base"
+      model_repo: "openai/whisper-base"
+
+  build-small:
+    needs: prepare-release
+    uses: ./.github/workflows/build-model.yml
+    with:
+      model_name: "small"
+      model_repo: "openai/whisper-small"
+
+  build-medium:
+    needs: prepare-release
+    uses: ./.github/workflows/build-model.yml
+    with:
+      model_name: "medium"
+      model_repo: "openai/whisper-medium"
+
+  build-large-v3:
+    needs: prepare-release
+    uses: ./.github/workflows/build-model.yml
+    with:
+      model_name: "large-v3"
+      model_repo: "openai/whisper-large-v3"
+
+  # Each build job leaves its model as a gguf-<model> workflow artifact. Only when all four
+  # succeeded does this job collect them, check them and create the release, published
+  # straight away. A failed build therefore leaves no release behind, draft or otherwise.
+  publish-release:
+    timeout-minutes: 7200
+    needs: [prepare-release, build-base, build-small, build-medium, build-large-v3]
+    runs-on: [self-hosted, Linux, X64, beast-unit]
+    permissions:
+      contents: write
+    steps:
+      - name: Clear leftovers from earlier runs
+        run: rm -rf "${{ github.workspace }}/release-assets"
+
+      - name: Download the built models
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          tag_name: ${{ steps.create-tag.outputs.tag }}
-          name: "Whisper GGUF Models ${{ steps.create-tag.outputs.tag }}"
+          pattern: gguf-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Check that every model is present and complete
+        working-directory: release-assets
+        run: |
+          ls -l
+          failed=0
+          # Every model must be there, non-empty, and start with the ggml magic ("lmgg").
+          check() {
+            if [ ! -s "$1" ]; then
+              echo "::error::$1 is missing or empty"
+              failed=1
+            elif [ "$(head -c 4 "$1")" != "lmgg" ]; then
+              echo "::error::$1 is not a ggml model file"
+              failed=1
+            fi
+          }
+          check gguf-base.bin
+          check gguf-small.bin
+          check gguf-medium.bin
+          # large-v3 is about 3 GB and is split into 2000 MB parts, so there are at least two.
+          shopt -s nullglob
+          parts=(gguf-large-v3.bin.part-*)
+          if [ "${#parts[@]}" -lt 2 ]; then
+            echo "::error::Expected at least two gguf-large-v3.bin.part-* files, found ${#parts[@]}"
+            failed=1
+          else
+            check "${parts[0]}"
+            for part in "${parts[@]:1}"; do
+              [ -s "$part" ] || { echo "::error::$part is empty"; failed=1; }
+            done
+          fi
+          exit "$failed"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          tag_name: ${{ needs.prepare-release.outputs.tag }}
+          name: "Whisper GGUF Models ${{ needs.prepare-release.outputs.tag }}"
+          target_commitish: ${{ github.sha }}
           body: |
-            # Whisper GGUF Models Release ${{ steps.create-tag.outputs.tag }}
+            # Whisper GGUF Models Release ${{ needs.prepare-release.outputs.tag }}
             
             This release contains GGUF-converted Whisper models for use with whisper.cpp and compatible applications.
             
@@ -87,60 +171,16 @@ jobs:
             ```
             
             ## Build Information
-            - Built from: whisper.cpp ${{ steps.get-whispercpp-version.outputs.version }}
+            - Built from: whisper.cpp ${{ needs.prepare-release.outputs.whispercpp-version }}
             - Source models: OpenAI Whisper (HuggingFace)
-            - Build date: ${{ steps.create-tag.outputs.tag }}
+            - Build date: ${{ needs.prepare-release.outputs.tag }}
             
             Generated automatically by GitHub Actions.
-          draft: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  build-base:
-    needs: create-release
-    uses: ./.github/workflows/build-model.yml
-    with:
-      model_name: "base"
-      model_repo: "openai/whisper-base"
-      release_upload_url: ${{ needs.create-release.outputs.upload_url }}
-      release_tag : ${{ needs.create-release.outputs.tag }}
-
-  build-small:
-    needs: create-release
-    uses: ./.github/workflows/build-model.yml
-    with:
-      model_name: "small"
-      model_repo: "openai/whisper-small"
-      release_upload_url: ${{ needs.create-release.outputs.upload_url }}
-      release_tag : ${{ needs.create-release.outputs.tag }}
-
-  build-medium:
-    needs: create-release
-    uses: ./.github/workflows/build-model.yml
-    with:
-      model_name: "medium"
-      model_repo: "openai/whisper-medium"
-      release_upload_url: ${{ needs.create-release.outputs.upload_url }}
-      release_tag : ${{ needs.create-release.outputs.tag }}
-
-  build-large-v3:
-    needs: create-release
-    uses: ./.github/workflows/build-model.yml
-    with:
-      model_name: "large-v3"
-      model_repo: "openai/whisper-large-v3"
-      release_upload_url: ${{ needs.create-release.outputs.upload_url }}
-      release_tag : ${{ needs.create-release.outputs.tag }}
-
-  publish-release:
-    timeout-minutes: 7200
-    needs: [create-release, build-base, build-small, build-medium, build-large-v3]
-    runs-on: [self-hosted, Linux, X64, beast-unit]
-    steps:
-      - name: Publish Release
-        uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ needs.create-release.outputs.tag }}
+          files: release-assets/*
+          fail_on_unmatched_files: true
           draft: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          make_latest: true
+
+      - name: Remove the downloaded models
+        if: ${{ always() }}
+        run: rm -rf "${{ github.workspace }}/release-assets"

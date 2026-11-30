@@ -11,14 +11,6 @@ on:
         required: true
         type: string
         description: "HuggingFace repository path (e.g., openai/whisper-base)"
-      release_upload_url:
-        required: true
-        type: string
-        description: "GitHub release upload_url for direct asset upload"
-      release_tag:
-        required: true
-        type: string
-        description: "GitHub release tag for direct asset upload"
 
 jobs:
   build-model:
@@ -131,18 +123,11 @@ jobs:
             echo "pattern=output/models/gguf-${{ inputs.model_name }}.bin" >> $GITHUB_OUTPUT
           fi
 
-      - name: Upload model(s) to GitHub Release
-        if: ${{ inputs.release_tag != '' }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          echo "Uploading ${{ steps.set-upload-pattern.outputs.pattern }} to release"
-          gh release upload "${{ inputs.release_tag }}" ${{ steps.set-upload-pattern.outputs.pattern }} --repo "${{ github.repository }}" --clobber
-        shell: bash
-
-      # Optionally, still upload as workflow artifact for redundancy
+      # The publish-release job in main.yml collects every gguf-* artifact and attaches them to
+      # the release, so this artifact is what ends up in the release.
       - name: Upload as workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: gguf-${{ inputs.model_name }}
           path: ${{ steps.set-upload-pattern.outputs.pattern }}
+          if-no-files-found: error
