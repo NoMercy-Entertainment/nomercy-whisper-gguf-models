@@ -29,12 +29,12 @@ jobs:
       # The runner is persistent and shared, so this job never removes system tooling to free disk.
       # It only cleans up its own folders: checkout cleans the workspace at the start, and the last
       # step removes models-src, output and the downloaded mel filters at the end.
-      - name: Checkout llama.cpp
+      - name: Checkout whisper.cpp
         uses: actions/checkout@v4
         with:
-          repository: ggml-org/llama.cpp
-          ref: gguf-v0.17.1
-          
+          repository: ggml-org/whisper.cpp
+          ref: v1.7.6
+
       - name: Download mel filters
         run: |
           # Ensure the whisper assets directory exists and download mel filters
@@ -50,10 +50,14 @@ jobs:
       - name: Install dependencies
         run: |
           git config --global --add safe.directory ${{ github.workspace }}
-          sudo apt-get update && sudo apt-get install -y git-lfs wget python3 python3-pip
+          sudo apt-get update && sudo apt-get install -y git-lfs wget python3 python3-pip python3-venv
           git lfs install
-          pip3 install numpy tqdm torch --index-url https://download.pytorch.org/whl/cpu
-          pip3 install transformers
+          # Python packages go in a venv: Ubuntu 24.04 refuses system-wide pip installs (PEP 668).
+          # RUNNER_TEMP is emptied by the runner for every job, so the venv never piles up.
+          VENV="$RUNNER_TEMP/venv"
+          python3 -m venv "$VENV"
+          "$VENV/bin/pip" install torch --index-url https://download.pytorch.org/whl/cpu
+          "$VENV/bin/pip" install numpy tqdm transformers
           mkdir -p ${{ github.workspace }}/models-src ${{ github.workspace }}/output/models
 
       - name: Download HuggingFace model ${{ inputs.model_name }}
@@ -92,16 +96,22 @@ jobs:
 
       - name: Convert model to GGUF ${{ inputs.model_name }}
         run: |
-          python3 ${{ github.workspace }}/convert_hf_to_gguf_update.py \
-            ${{ github.workspace }}/models-src/${{ inputs.model_name }} \
-            ${{ github.workspace }} \
-            ${{ github.workspace }}/output/models/
-          if [ -f "${{ github.workspace }}/output/models/gguf-model.bin" ]; then
-            mv "${{ github.workspace }}/output/models/gguf-model.bin" \
-               "${{ github.workspace }}/output/models/gguf-${{ inputs.model_name }}.bin"
+          # whisper.cpp's converter for HuggingFace Whisper checkpoints. Arguments: the model
+          # folder, a folder holding whisper/assets/mel_filters.npz, and the output folder.
+          # It writes ggml-model.bin there.
+          OUT_DIR="${{ github.workspace }}/output/models"
+          "$RUNNER_TEMP/venv/bin/python" "${{ github.workspace }}/models/convert-h5-to-ggml.py" \
+            "${{ github.workspace }}/models-src/${{ inputs.model_name }}" \
+            "${{ github.workspace }}" \
+            "$OUT_DIR/"
+          if [ ! -s "$OUT_DIR/ggml-model.bin" ]; then
+            echo "::error::The converter did not write $OUT_DIR/ggml-model.bin"
+            exit 1
           fi
+          mv "$OUT_DIR/ggml-model.bin" "$OUT_DIR/gguf-${{ inputs.model_name }}.bin"
+          ls -l "$OUT_DIR/gguf-${{ inputs.model_name }}.bin"
           echo "Cleaning up ${{ inputs.model_name }} source files..."
-          rm -rf ${{ github.workspace }}/models-src/${{ inputs.model_name }}
+          rm -rf "${{ github.workspace }}/models-src/${{ inputs.model_name }}"
 
       - name: Upload GGUF model ${{ inputs.model_name }}
         uses: actions/upload-artifact@v4
