@@ -38,7 +38,7 @@ jobs:
           swap-storage: true
 
       - name: Checkout llama.cpp
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ggml-org/llama.cpp
           ref: gguf-v0.17.1
@@ -112,7 +112,7 @@ jobs:
           rm -rf ${{ github.workspace }}/models-src/${{ inputs.model_name }}
 
       - name: Upload GGUF model ${{ inputs.model_name }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: whisper-gguf-model-${{ inputs.model_name }}
           path: output/models/gguf-${{ inputs.model_name }}.bin
@@ -142,7 +142,7 @@ jobs:
 
       # Optionally, still upload as workflow artifact for redundancy
       - name: Upload as workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: gguf-${{ inputs.model_name }}
           path: ${{ steps.set-upload-pattern.outputs.pattern }}
